@@ -1,0 +1,149 @@
+name: Verify and sign Native 2.0.0 (no publication)
+on:
+  push:
+    branches: [acceptance/native-2.0.0-e5cad7d]
+    paths: [.github/workflows/native-stable-200.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  sign:
+    if: >-
+      github.repository_id == '1431904737' &&
+      github.ref == 'refs/heads/acceptance/native-2.0.0-e5cad7d' &&
+      github.actor_id == '191606503' && github.actor == 'therikky-lk' &&
+      github.triggering_actor == github.actor && github.run_attempt == 1 &&
+      !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      NATIVE: OryvaMusicApp/Oryva-Native
+      REV: e5cad7ded33b6249be46956ce52743f5c1cc4660
+      RUN: '52180581865'
+      APK: Oryva-2.0.0-release-arm64-armv7.apk
+      CERT: 96d841358dfcc54f602cf18be3f17fa28cd6c839e80e9dc1963058d3c6a39a5e
+      FIRST: 5751ec882b132c0f967fe4e6309f6e62d8441dcd419da10904ab5d1c0d1afc69
+    steps:
+      - name: Authenticate the exact Native Android build and its artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$NATIVE/actions/runs/$RUN"
+          gh api "$api" | jq -e '
+            .id == 52180581865 and .run_attempt == 1 and .run_number == 226 and
+            .workflow_id == 448091744 and .event == "workflow_dispatch" and
+            .head_repository.id == 1490970119 and .head_branch == "main" and
+            .head_sha == env.REV and .actor.id == 191606503' >/dev/null
+          gh api "$api/jobs" | jq -e 'any(.jobs[]; .name == "android-apk" and .conclusion == "success")' >/dev/null
+          gh api "$api/artifacts" > artifacts.json
+          artifact=$(jq -er '[.artifacts[] | select(.name == ("Oryva-Native-release-Android-arm64-armv7-" + env.REV)
+            and .expired == false and .workflow_run.head_sha == env.REV)] | select(length == 1) | .[0].id' artifacts.json)
+          digest=$(jq -er --argjson id "$artifact" '.artifacts[] | select(.id == $id) | .digest' artifacts.json)
+          test "$artifact" = 18005861006
+          test "$digest" = sha256:3befceb86afccc7f48cd8425e51ab9f3314b072f8ba278ffa7fffa29d93b4e02
+          gh api "repos/$NATIVE/actions/artifacts/$artifact/zip" > native.zip
+          echo "${digest#sha256:}  native.zip" | sha256sum -c -
+          preview=Oryva-Native-release-arm64-armv7-256.apk
+          unzip -p native.zip "$preview" > "$preview"
+          unzip -p native.zip SHA256SUMS > checksums
+          grep -Fxq "$(sha256sum "$preview")" checksums
+          echo "f0478ca2081c8fa6f6bb46922287c88529e06818acdc636b9287adbacec04637  $preview" | sha256sum -c -
+          printf 'Native %s run %s artifact %s\n' "$REV" "$RUN" "$artifact" > verification.txt
+          sha256sum native.zip "$preview" >> verification.txt
+          mv "$preview" preview.apk
+
+      - name: Check release baseline and rebuild only Stable resources from pinned source
+        run: |
+          set -euo pipefail
+          t="$ANDROID_HOME/build-tools/35.0.0"
+          sdk="$ANDROID_HOME/platforms/android-36/android.jar"
+          if [[ ! -x "$t/apksigner" || ! -s "$sdk" ]]; then
+            sdkmanager 'build-tools;35.0.0' 'platforms;android-36'
+          fi
+          curl -fsSL --retry 3 https://github.com/OryvaMusicApp/oryva-app/releases/download/releases/Oryva-1.8.21.apk -o old.apk
+          echo '41350f7f65beec7f1c92f2ced40804505eef373fb2d1f427a0acce48e7ed6590  old.apk' | sha256sum -c -
+          "$t/apksigner" verify --print-certs old.apk > old.cert
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $CERT" old.cert
+          "$t/apksigner" lineage --in old.apk --print-certs -v > old.lineage
+          grep -Fxq "Signer #1 in lineage certificate SHA-256 digest: $FIRST" old.lineage
+          grep -Fxq "Signer #2 in lineage certificate SHA-256 digest: $CERT" old.lineage
+          "$t/apksigner" verify --print-certs preview.apk > preview.cert
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 9ff2ac3b2d8e4482690d3b1c869beb3cc78f84289326e46c1018e7adeb928ae4' preview.cert
+          "$t/aapt2" dump badging preview.apk > badge
+          grep -Fq "package: name='app.oryva.nativepreview' versionCode='256' versionName='2.0.0.256'" badge
+          # No checkout, build hooks or execution of downloaded code in the signing job.
+          git init -q source
+          git -C source fetch --quiet --depth=1 "https://github.com/$NATIVE.git" "$REV"
+          test "$(git -C source rev-parse FETCH_HEAD)" = "$REV"
+          git -C source archive "$REV:oryva-prototype/android" AndroidManifest.xml res | tar -xf -
+          sed -i 's/app\.oryva\.nativepreview/com.therikky.lane/g' AndroidManifest.xml res/xml/shortcuts.xml
+          sed -i 's/versionCode="253"/versionCode="20000"/;s/versionName="2.0.0.253-local"/versionName="2.0.0"/;s/minSdkVersion="26"/minSdkVersion="33"/;s/targetSdkVersion="35"/targetSdkVersion="36"/' AndroidManifest.xml
+          files=(classes.dex lib/arm64-v8a/liboryva_ui.so lib/armeabi-v7a/liboryva_ui.so assets/licenses/Lobster-OFL.txt)
+          unzip -q preview.apk "${files[@]}"
+          sha256sum "${files[@]}" > payload.sha256
+          "$t/aapt2" compile --dir res -o res.zip
+          "$t/aapt2" link -I "$sdk" -A assets --manifest AndroidManifest.xml -o base.apk res.zip
+          zip -qr base.apk lib classes.dex
+          "$t/zipalign" -f -P 16 4 base.apk unsigned.apk
+          "$t/aapt2" dump badging unsigned.apk > stable.badge
+          grep -Fq "package: name='com.therikky.lane' versionCode='20000' versionName='2.0.0'" stable.badge
+          grep -Fxq "minSdkVersion:'33'" stable.badge
+          grep -Fxq "targetSdkVersion:'36'" stable.badge
+          if grep -q '^application-debuggable' stable.badge; then exit 1; fi
+          sha256sum unsigned.apk > unsigned.sha256
+
+      - name: Sign only the checked candidate
+        env:
+          KEYSTORE: ${{ secrets.LANE_ROTATED_KEYSTORE_B64 }}
+          PASSWORD: ${{ secrets.LANE_ROTATED_KEYSTORE_PASSWORD }}
+          LINEAGE: ${{ secrets.LANE_ROTATED_LINEAGE_B64 }}
+        run: |
+          set +x
+          set -euo pipefail
+          umask 077
+          s=$(mktemp -d "$RUNNER_TEMP/sign.XXXXXXXX")
+          trap 'rm -rf -- "$s"' EXIT
+          printf '%s' "${KEYSTORE:?}" | base64 -d > "$s/key.p12"
+          printf '%s' "${LINEAGE:?}" | base64 -d > "$s/lineage"
+          printf '%s\n' "${PASSWORD:?}" > "$s/pass"
+          unset KEYSTORE PASSWORD LINEAGE
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" lineage --in "$s/lineage" --print-certs -v > "$s/report"
+          cmp old.lineage "$s/report"
+          sha256sum -c unsigned.sha256
+          "$signer" sign --ks "$s/key.p12" --ks-key-alias lane --ks-pass "file:$s/pass" \
+            --lineage "$s/lineage" --min-sdk-version 33 --rotation-min-sdk-version 28 \
+            --v1-signing-enabled false --v2-signing-enabled false --v3-signing-enabled true \
+            --v4-signing-enabled false --out "$APK" unsigned.apk
+
+      - name: Verify the final APK, exact lineage, capabilities and unchanged payload
+        run: |
+          set -euo pipefail
+          t="$ANDROID_HOME/build-tools/35.0.0"
+          "$t/apksigner" verify --verbose --print-certs "$APK" > signed.cert
+          grep -Fxq 'Number of signers: 1' signed.cert
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $CERT" signed.cert
+          "$t/apksigner" lineage --in "$APK" --print-certs -v > signed.lineage
+          cmp old.lineage signed.lineage
+          "$t/aapt2" dump badging "$APK" > signed.badge
+          cmp stable.badge signed.badge
+          "$t/zipalign" -c -P 16 4 "$APK"
+          unzip -tq "$APK"
+          unzip -q "$APK" -d check
+          (cd check && sha256sum -c ../payload.sha256)
+          sha256sum old.apk "$APK" >> verification.txt
+          cat unsigned.sha256 payload.sha256 >> verification.txt
+          grep -E '^(package:|minSdkVersion:|targetSdkVersion:|native-code:)' signed.badge >> verification.txt
+          grep -E 'Verified using v3 |Number of signers|certificate SHA-256 digest:|^Has ' signed.cert signed.lineage >> verification.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Oryva-Stable-2.0.0-e5cad7d
+          path: |
+            Oryva-2.0.0-release-arm64-armv7.apk
+            verification.txt
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
