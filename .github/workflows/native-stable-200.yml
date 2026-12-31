@@ -1,7 +1,7 @@
 name: Verify and sign Native 2.0.0 (no publication)
 on:
   push:
-    branches: [acceptance/native-2.0.0-20003]
+    branches: [acceptance/native-2.0.0-20004]
     paths: [.github/workflows/native-stable-200.yml]
 
 permissions:
@@ -12,7 +12,7 @@ jobs:
   sign:
     if: >-
       github.repository_id == '1431904737' &&
-      github.ref == 'refs/heads/acceptance/native-2.0.0-20003' &&
+      github.ref == 'refs/heads/acceptance/native-2.0.0-20004' &&
       github.actor_id == '191606503' && github.actor == 'therikky-lk' &&
       github.triggering_actor == github.actor && github.run_attempt == 1 &&
       !github.event.deleted && !github.event.forced
@@ -20,9 +20,9 @@ jobs:
     timeout-minutes: 15
     env:
       NATIVE: OryvaMusicApp/Oryva-Native
-      REV: 7c67f786a2b3d5d1f6fd04b83241d81bb1f64fcb
-      RUN: '52259381801'
-      APK: Oryva-2.0.0-20003-release-arm64-armv7.apk
+      REV: f08b1f3cc9b40c87f06d3ba71c2ef26d6d545305
+      RUN: '53035214365'
+      APK: Oryva-2.0.0-20004-release-arm64-armv7.apk
       CERT: 96d841358dfcc54f602cf18be3f17fa28cd6c839e80e9dc1963058d3c6a39a5e
       FIRST: 5751ec882b132c0f967fe4e6309f6e62d8441dcd419da10904ab5d1c0d1afc69
     steps:
@@ -33,7 +33,7 @@ jobs:
           set -euo pipefail
           api="repos/$NATIVE/actions/runs/$RUN"
           gh api "$api" | jq -e '
-            .id == 52259381801 and .run_attempt == 1 and .run_number == 233 and
+            .id == 53035214365 and .run_attempt == 1 and .run_number == 265 and
             .workflow_id == 448091744 and .event == "workflow_dispatch" and
             .head_repository.id == 1490970119 and .head_branch == "main" and
             .head_sha == env.REV and .actor.id == 191606503' >/dev/null
@@ -42,15 +42,15 @@ jobs:
           artifact=$(jq -er '[.artifacts[] | select(.name == ("Oryva-Native-release-Android-arm64-armv7-" + env.REV)
             and .expired == false and .workflow_run.head_sha == env.REV)] | select(length == 1) | .[0].id' artifacts.json)
           digest=$(jq -er --argjson id "$artifact" '.artifacts[] | select(.id == $id) | .digest' artifacts.json)
-          test "$artifact" = 18036415346
-          test "$digest" = sha256:c8de90e19b64c2eeb3c353d55caadee1e986259261f3c6677bfaaf706c0cdabb
+          test "$artifact" = 18358819371
+          test "$digest" = sha256:ba5fe8f16e4bd67571ca9b38d544e5fb38837bedab6be2d8dc797e7f15bc1776
           gh api "repos/$NATIVE/actions/artifacts/$artifact/zip" > native.zip
           echo "${digest#sha256:}  native.zip" | sha256sum -c -
-          preview=Oryva-Native-release-arm64-armv7-263.apk
+          preview=Oryva-Native-release-arm64-armv7-315.apk
           unzip -p native.zip "$preview" > "$preview"
           unzip -p native.zip SHA256SUMS > checksums
           grep -Fxq "$(sha256sum "$preview")" checksums
-          echo "383fb1efaafbb05cd72394160f90e2efa312fb7c63474b6bd8645fa47b42f6d6  $preview" | sha256sum -c -
+          echo "1fa03e86004e7289cd49600853f8a2f861a7b1cb0382d99defefba894cabe831  $preview" | sha256sum -c -
           printf 'Native %s run %s artifact %s\n' "$REV" "$RUN" "$artifact" > verification.txt
           sha256sum native.zip "$preview" >> verification.txt
           mv "$preview" preview.apk
@@ -73,14 +73,14 @@ jobs:
           "$t/apksigner" verify --print-certs preview.apk > preview.cert
           grep -Fxq 'Signer #1 certificate SHA-256 digest: 9ff2ac3b2d8e4482690d3b1c869beb3cc78f84289326e46c1018e7adeb928ae4' preview.cert
           "$t/aapt2" dump badging preview.apk > badge
-          grep -Fq "package: name='app.oryva.nativepreview' versionCode='263' versionName='2.0.0.263'" badge
+          grep -Fq "package: name='app.oryva.nativepreview' versionCode='315' versionName='2.0.0.315'" badge
           # No checkout, build hooks or execution of downloaded code in the signing job.
           git init -q source
           git -C source fetch --quiet --depth=1 "https://github.com/$NATIVE.git" "$REV"
           test "$(git -C source rev-parse FETCH_HEAD)" = "$REV"
           git -C source archive "$REV:oryva-prototype/android" AndroidManifest.xml res | tar -xf -
           sed -i 's/app\.oryva\.nativepreview/com.therikky.lane/g' AndroidManifest.xml res/xml/shortcuts.xml
-          sed -i 's/versionCode="253"/versionCode="20003"/;s/versionName="2.0.0.253-local"/versionName="2.0.0"/;s/minSdkVersion="26"/minSdkVersion="33"/;s/targetSdkVersion="35"/targetSdkVersion="36"/' AndroidManifest.xml
+          sed -i 's/versionCode="314"/versionCode="20004"/;s/versionName="2.0.0.314-local"/versionName="2.0.0"/;s/minSdkVersion="26"/minSdkVersion="33"/;s/targetSdkVersion="35"/targetSdkVersion="36"/' AndroidManifest.xml
           files=(classes.dex lib/arm64-v8a/liboryva_ui.so lib/armeabi-v7a/liboryva_ui.so assets/licenses/Lobster-OFL.txt)
           unzip -q preview.apk "${files[@]}"
           sha256sum "${files[@]}" > payload.sha256
@@ -89,7 +89,7 @@ jobs:
           zip -qr base.apk lib classes.dex
           "$t/zipalign" -f -P 16 4 base.apk unsigned.apk
           "$t/aapt2" dump badging unsigned.apk > stable.badge
-          grep -Fq "package: name='com.therikky.lane' versionCode='20003' versionName='2.0.0'" stable.badge
+          grep -Fq "package: name='com.therikky.lane' versionCode='20004' versionName='2.0.0'" stable.badge
           grep -Fxq "minSdkVersion:'33'" stable.badge
           grep -Fxq "targetSdkVersion:'36'" stable.badge
           if grep -q '^application-debuggable' stable.badge; then exit 1; fi
@@ -140,9 +140,9 @@ jobs:
           grep -E 'Verified using v3 |Number of signers|certificate SHA-256 digest:|^Has ' signed.cert signed.lineage >> verification.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Oryva-Stable-2.0.0-20003-7c67f78
+          name: Oryva-Stable-2.0.0-20004-f08b1f3
           path: |
-            Oryva-2.0.0-20003-release-arm64-armv7.apk
+            Oryva-2.0.0-20004-release-arm64-armv7.apk
             verification.txt
           if-no-files-found: error
           retention-days: 7
